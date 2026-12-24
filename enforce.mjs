@@ -60,7 +60,7 @@ function abortError() {
   return error
 }
 
-async function collectUpstream(upstream, cap, abortUpstream, signal) {
+async function collectUpstream(upstream, cap, abortUpstream, signal, requestModel) {
   const contentType = upstream.headers.get("content-type") || ""
   if (contentType.includes("application/json")) {
     const body = await upstream.json()
@@ -69,7 +69,7 @@ async function collectUpstream(upstream, cap, abortUpstream, signal) {
       meta: {
         id: body.id || "chatcmpl-graycap",
         created: body.created || Math.floor(Date.now() / 1000),
-        model: body.model || "gpt-6.3-astra",
+        model: body.model || requestModel || "",
       },
       reasoning: typeof message.reasoning_content === "string" ? message.reasoning_content : "",
       content: typeof message.content === "string" ? message.content : "",
@@ -85,7 +85,7 @@ async function collectUpstream(upstream, cap, abortUpstream, signal) {
   const meta = {
     id: "chatcmpl-graycap",
     created: Math.floor(Date.now() / 1000),
-    model: "gpt-6.3-astra",
+    model: requestModel || "",
   }
   let reasoning = ""
   let content = ""
@@ -161,12 +161,12 @@ function deliveredCompletionTokens(state, cap) {
 }
 
 export async function enforceChatStream(upstream, options) {
-  const { cap, clientStream, requestMessages, abortUpstream, signal } = options
+  const { cap, clientStream, requestMessages, requestModel, abortUpstream, signal } = options
   if (signal?.aborted) {
     abortUpstream?.()
     throw abortError()
   }
-  const state = await collectUpstream(upstream, cap, abortUpstream || (() => {}), signal)
+  const state = await collectUpstream(upstream, cap, abortUpstream || (() => {}), signal, requestModel)
 
   if (state.fromJson && !state.truncated) {
     const counted = countOutputTokens(state.reasoning, state.content)

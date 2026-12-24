@@ -19,7 +19,6 @@ function completionsUrl(upstreamBase) {
 
 export function createGraycapFetch({
   upstreamBase,
-  upstreamModel,
   upstreamKey,
   fetchImpl = fetch,
 }) {
@@ -27,7 +26,7 @@ export function createGraycapFetch({
     const body = await parseBody(init.body)
     const cap = readOutputCap(body)
     const clientStream = body.stream === true
-    const upstreamBody = buildUpstreamBody(body, { upstreamModel, cap })
+    const upstreamBody = buildUpstreamBody(body, { cap })
     const controller = new AbortController()
     const abortUpstream = () => {
       if (!controller.signal.aborted) controller.abort()
@@ -59,6 +58,7 @@ export function createGraycapFetch({
         cap,
         clientStream,
         requestMessages: body.messages,
+        requestModel: body.model,
         signal: init.signal,
         abortUpstream,
       })

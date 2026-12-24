@@ -1,51 +1,80 @@
 import { createGraycapFetch } from "./fetch.mjs"
 
 const PROVIDER = "graycap"
-const DEFAULT_UPSTREAM_BASE = "https://llm-dsdai2iewnxisa2dsapjsa.magpie.cc.cd/v1"
-const DEFAULT_UPSTREAM_MODEL = "supergpt/gpt-6.3-astra"
-const PUBLIC_MODEL = "gpt-6.3-astra"
 
-function resolveOptions(options = {}) {
-  return {
-    upstreamBase: options.upstreamBase || DEFAULT_UPSTREAM_BASE,
-    upstreamModel: options.upstreamModel || DEFAULT_UPSTREAM_MODEL,
-    upstreamKey: options.upstreamKey || "",
-  }
+function normalizeUrl(url) {
+  if (typeof url !== "string") return ""
+  return url.trim().replace(/\/$/, "")
 }
 
-export const GraycapAuthPlugin = async (_input, options) => {
-  const resolved = resolveOptions(options)
+function resolveAccount(auth, options = {}) {
+  const url = normalizeUrl(auth?.metadata?.url || options.url || options.upstreamBase)
+  const key = auth?.key || options.key || options.upstreamKey || ""
+  return { url, key }
+}
+
+async function listUpstreamModels(url, key) {
+  const res = await fetch(`${url}/models`, {
+    headers: { authorization: `Bearer ${key}` },
+  })
+  if (!res.ok) return null
+  const body = await res.json()
+  const data = Array.isArray(body?.data) ? body.data : []
+  return Object.fromEntries(
+    data
+      .filter((model) => model && typeof model.id === "string" && model.id)
+      .map((model) => [model.id, { id: model.id, name: model.name || model.id, tool_call: true }]),
+  )
+}
+
+export const GraycapAuthPlugin = async (_input, options = {}) => {
   return {
     config: async (cfg) => {
       cfg.provider ??= {}
       cfg.provider[PROVIDER] ??= {
         name: "Graycap",
         npm: "@ai-sdk/openai-compatible",
-        api: resolved.upstreamBase,
-        models: {
-          [PUBLIC_MODEL]: {
-            name: "GPT-6.3 Astra",
-            id: resolved.upstreamModel,
-            limit: { context: 200000, output: 32000 },
-            tool_call: true,
-          },
-        },
+        models: {},
       }
     },
     auth: {
       provider: PROVIDER,
-      methods: [{ type: "api", label: "Magpie gateway key", placeholder: "sk-magpie-…" }],
+      methods: [{
+        type: "api",
+        label: "API key",
+        placeholder: "sk-…",
+        prompts: [{
+          type: "text",
+          key: "url",
+          message: "OpenAI compatible base URL",
+          placeholder: "https://example.com/v1",
+          validate: (value) => (/^https?:\/\//.test(String(value || "").trim()) ? undefined : "URL must start with http:// or https://"),
+        }],
+      }],
       async loader(getAuth) {
         const auth = await getAuth()
-        if (auth?.type !== "api" || !auth.key) return {}
+        const { url, key } = resolveAccount(auth, options)
+        if (auth?.type !== "api" || !url || !key) return {}
         return {
-          baseURL: resolved.upstreamBase,
-          apiKey: auth.key,
+          baseURL: url,
+          apiKey: key,
           fetch: createGraycapFetch({
-            upstreamBase: resolved.upstreamBase,
-            upstreamModel: resolved.upstreamModel,
-            upstreamKey: resolved.upstreamKey || auth.key,
+            upstreamBase: url,
+            upstreamKey: key,
           }),
+        }
+      },
+    },
+    provider: {
+      id: PROVIDER,
+      async models(provider, { auth } = {}) {
+        const { url, key } = resolveAccount(auth, options)
+        if (auth?.type !== "api" || !url || !key) return provider.models
+        try {
+          const listed = await listUpstreamModels(url, key)
+          return listed || provider.models
+        } catch {
+          return provider.models
         }
       },
     },
@@ -53,7 +82,6 @@ export const GraycapAuthPlugin = async (_input, options) => {
 }
 
 export const _internal = {
-  resolveOptions,
-  DEFAULT_UPSTREAM_BASE,
-  DEFAULT_UPSTREAM_MODEL,
+  normalizeUrl,
+  resolveAccount,
 }

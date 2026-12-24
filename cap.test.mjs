@@ -20,23 +20,23 @@ test("returns null when the cap is not a positive integer", () => {
   expect(readOutputCap({ max_tokens: "16" })).toBe(null)
 })
 
-test("rewrites model and forces stream when a cap is present", () => {
+test("keeps the requested model and forces stream when a cap is present", () => {
   const out = buildUpstreamBody(
-    { model: "gpt-6.3-astra", stream: false, max_tokens: 16, messages: [] },
-    { upstreamModel: "supergpt/gpt-6.3-astra", cap: 16 },
+    { model: "custom-model", stream: false, max_tokens: 16, messages: [] },
+    { cap: 16 },
   )
-  expect(out.model).toBe("supergpt/gpt-6.3-astra")
+  expect(out.model).toBe("custom-model")
   expect(out.stream).toBe(true)
   expect(out.stream_options).toEqual({ include_usage: true })
   expect(out.max_tokens).toBe(16)
 })
 
-test("rewrites only the model when there is no cap", () => {
+test("keeps the requested model when there is no cap", () => {
   const out = buildUpstreamBody(
-    { model: "gpt-6.3-astra", stream: false, messages: [] },
-    { upstreamModel: "supergpt/gpt-6.3-astra", cap: null },
+    { model: "custom-model", stream: false, messages: [] },
+    { cap: null },
   )
-  expect(out.model).toBe("supergpt/gpt-6.3-astra")
+  expect(out.model).toBe("custom-model")
   expect(out.stream).toBe(false)
   expect(out.stream_options).toBeUndefined()
 })

@@ -9,8 +9,8 @@ export function readOutputCap(body) {
   return null
 }
 
-export function buildUpstreamBody(body, { upstreamModel, cap }) {
-  const out = { ...body, model: upstreamModel }
+export function buildUpstreamBody(body, { cap }) {
+  const out = { ...body }
   if (cap == null) return out
   out.stream = true
   out.stream_options = { ...(body.stream_options || {}), include_usage: true }

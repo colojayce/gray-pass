@@ -68,20 +68,19 @@ test("forwards unchanged stream flag when the request has no cap", async () => {
   try {
     const fetchImpl = createGraycapFetch({
       upstreamBase: base,
-      upstreamModel: "supergpt/gpt-6.3-astra",
       upstreamKey: "test-key",
     })
     const res = await fetchImpl("http://plugin.local/v1/chat/completions", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        model: "gpt-6.3-astra",
+        model: "custom-model",
         stream: false,
         messages: [{ role: "user", content: "只回复这个订单号，不要其他文字：ORD-1" }],
       }),
     })
     const body = await res.json()
-    expect(received.model).toBe("supergpt/gpt-6.3-astra")
+    expect(received.model).toBe("custom-model")
     expect(received.stream).toBe(false)
     expect(body.choices[0].message.content).toBe("ORD-1")
     expect(body.usage.completion_tokens).toBe(2)
@@ -104,7 +103,6 @@ test("max_tokens 16 long reply is truncated for a buffered client", async () => 
   try {
     const fetchImpl = createGraycapFetch({
       upstreamBase: base,
-      upstreamModel: "supergpt/gpt-6.3-astra",
       upstreamKey: "test-key",
     })
     const res = await fetchImpl("http://plugin.local/v1/chat/completions", {
@@ -136,7 +134,6 @@ test("max_completion_tokens 16 long reply is truncated for a streaming client", 
   try {
     const fetchImpl = createGraycapFetch({
       upstreamBase: base,
-      upstreamModel: "supergpt/gpt-6.3-astra",
       upstreamKey: "test-key",
     })
     const res = await fetchImpl("http://plugin.local/v1/chat/completions", {
@@ -187,7 +184,6 @@ test("client abort cancels the upstream request", async () => {
   try {
     const fetchImpl = createGraycapFetch({
       upstreamBase: base,
-      upstreamModel: "supergpt/gpt-6.3-astra",
       upstreamKey: "test-key",
     })
     const controller = new AbortController()
