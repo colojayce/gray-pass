@@ -1,10 +1,10 @@
 {
   "name": "magpie-graycap",
-  "version": "0.1.1",
+  "version": "0.1.3",
   "description": "Magpie provider plugin that enforces Chat Completions output caps for Gray",
   "type": "module",
   "main": "./index.mjs",
-  "files": ["index.mjs", "cap.mjs", "tokens.mjs", "sse.mjs", "enforce.mjs", "fetch.mjs", "README.md", "LICENSE"],
+  "files": ["index.mjs", "cap.mjs", "tokens.mjs", "sse.mjs", "enforce.mjs", "fetch.mjs", "probe.mjs", "README.md", "LICENSE"],
   "keywords": ["magpie", "magpie-plugin", "opencode", "opencode-plugin", "plugin", "graycap"],
   "license": "MIT",
   "repository": {

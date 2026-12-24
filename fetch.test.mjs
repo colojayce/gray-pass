@@ -161,6 +161,143 @@ test("max_completion_tokens 16 long reply is truncated for a streaming client", 
   }
 })
 
+function toolCallSse(orderNumber = "ORD-88") {
+  const events = [
+    { id: "chatcmpl-up", object: "chat.completion.chunk", created: 1, model: "gpt-6.3-astra", choices: [{ index: 0, delta: { role: "assistant" }, finish_reason: null }] },
+    { id: "chatcmpl-up", object: "chat.completion.chunk", created: 1, model: "gpt-6.3-astra", choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "call_order_1", type: "function", function: { name: "get_order_status", arguments: "" } }] }, finish_reason: null }] },
+    { id: "chatcmpl-up", object: "chat.completion.chunk", created: 1, model: "gpt-6.3-astra", choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: `{"order_number":"${orderNumber}"}` } }] }, finish_reason: null }] },
+    { id: "chatcmpl-up", object: "chat.completion.chunk", created: 1, model: "gpt-6.3-astra", choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] },
+    { id: "chatcmpl-up", object: "chat.completion.chunk", created: 1, model: "gpt-6.3-astra", choices: [], usage: { prompt_tokens: 40, completion_tokens: 18, total_tokens: 58 } },
+  ]
+  return `${events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("")}data: [DONE]\n\n`
+}
+
+const ORDER_TOOLS = [{
+  type: "function",
+  function: {
+    name: "get_order_status",
+    parameters: {
+      type: "object",
+      properties: { order_number: { type: "string" } },
+      required: ["order_number"],
+    },
+  },
+}]
+
+test("max_tokens tools request returns the tool call for a buffered client", async () => {
+  const server = http.createServer(async (req, res) => {
+    await readBody(req)
+    res.writeHead(200, { "content-type": "text/event-stream" })
+    res.end(toolCallSse())
+  })
+  const base = await listen(server)
+  try {
+    const fetchImpl = createGraycapFetch({
+      upstreamBase: base,
+      upstreamKey: "test-key",
+    })
+    const res = await fetchImpl("http://plugin.local/v1/chat/completions", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "gpt-6.3-astra",
+        stream: false,
+        max_tokens: 64,
+        tools: ORDER_TOOLS,
+        messages: [{ role: "user", content: "查 ORD-88" }],
+      }),
+    })
+    const body = await res.json()
+    const calls = body.choices[0].message.tool_calls
+    expect(Array.isArray(calls)).toBe(true)
+    expect(body.choices[0].finish_reason).toBe("tool_calls")
+    expect(calls[0].id).toBe("call_order_1")
+    expect(calls[0].function.name).toBe("get_order_status")
+    expect(JSON.parse(calls[0].function.arguments)).toEqual({ order_number: "ORD-88" })
+  } finally {
+    await close(server)
+  }
+})
+
+test("tools request without a cap rebuilds a missing buffered tool call from the stream", async () => {
+  let received
+  const server = http.createServer(async (req, res) => {
+    received = JSON.parse(await readBody(req))
+    if (received.stream === true) {
+      res.writeHead(200, { "content-type": "text/event-stream" })
+      res.end(toolCallSse())
+      return
+    }
+    res.writeHead(200, { "content-type": "application/json" })
+    res.end(JSON.stringify({
+      id: "chatcmpl-up",
+      object: "chat.completion",
+      choices: [{ index: 0, message: { role: "assistant", content: null }, finish_reason: "tool_calls" }],
+      usage: { prompt_tokens: 40, completion_tokens: 18, total_tokens: 58 },
+    }))
+  })
+  const base = await listen(server)
+  try {
+    const fetchImpl = createGraycapFetch({
+      upstreamBase: base,
+      upstreamKey: "test-key",
+    })
+    const res = await fetchImpl("http://plugin.local/v1/chat/completions", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "gpt-6.3-astra",
+        stream: false,
+        tools: ORDER_TOOLS,
+        messages: [{ role: "user", content: "查 ORD-88" }],
+      }),
+    })
+    const body = await res.json()
+    const calls = body.choices[0].message.tool_calls
+    expect(received.stream).toBe(true)
+    expect(Array.isArray(calls)).toBe(true)
+    expect(body.choices[0].finish_reason).toBe("tool_calls")
+    expect(calls[0].id).toBe("call_order_1")
+    expect(JSON.parse(calls[0].function.arguments)).toEqual({ order_number: "ORD-88" })
+  } finally {
+    await close(server)
+  }
+})
+
+test("max_tokens tools request returns the tool call for a streaming client", async () => {
+  const server = http.createServer(async (req, res) => {
+    await readBody(req)
+    res.writeHead(200, { "content-type": "text/event-stream" })
+    res.end(toolCallSse())
+  })
+  const base = await listen(server)
+  try {
+    const fetchImpl = createGraycapFetch({
+      upstreamBase: base,
+      upstreamKey: "test-key",
+    })
+    const res = await fetchImpl("http://plugin.local/v1/chat/completions", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "gpt-6.3-astra",
+        stream: true,
+        max_tokens: 64,
+        tools: ORDER_TOOLS,
+        messages: [{ role: "user", content: "查 ORD-88" }],
+      }),
+    })
+    const text = await res.text()
+    expect(text).toContain("\"finish_reason\":\"tool_calls\"")
+    expect(text).toContain("call_order_1")
+    expect(text).toContain("get_order_status")
+    expect(text).toContain("ORD-88")
+    expect(text.trimEnd().endsWith("data: [DONE]")).toBe(true)
+  } finally {
+    await close(server)
+  }
+})
+
 test("client abort cancels the upstream request", async () => {
   let sawAbort = false
   const server = http.createServer(async (req, res) => {

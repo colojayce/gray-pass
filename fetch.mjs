@@ -1,4 +1,4 @@
-import { buildUpstreamBody, readOutputCap } from "./cap.mjs"
+import { buildUpstreamBody, hasTools, readOutputCap } from "./cap.mjs"
 import { enforceChatStream } from "./enforce.mjs"
 
 async function parseBody(body) {
@@ -25,8 +25,9 @@ export function createGraycapFetch({
   return async function graycapFetch(_input, init = {}) {
     const body = await parseBody(init.body)
     const cap = readOutputCap(body)
+    const assembleTools = hasTools(body)
     const clientStream = body.stream === true
-    const upstreamBody = buildUpstreamBody(body, { cap })
+    const upstreamBody = buildUpstreamBody(body, { cap, assembleTools })
     const controller = new AbortController()
     const abortUpstream = () => {
       if (!controller.signal.aborted) controller.abort()
@@ -52,7 +53,7 @@ export function createGraycapFetch({
       throw error
     }
 
-    if (!upstream.ok || cap == null) return upstream
+    if (!upstream.ok || (cap == null && !assembleTools)) return upstream
     try {
       return await enforceChatStream(upstream, {
         cap,

@@ -31,6 +31,48 @@ function deltaReasoning(delta) {
   return ""
 }
 
+function mergeToolCallDelta(calls, deltas) {
+  if (!Array.isArray(deltas)) return
+  for (const delta of deltas) {
+    const index = Number.isInteger(delta?.index) ? delta.index : calls.length
+    if (!calls[index]) {
+      calls[index] = { id: "", type: "function", function: { name: "", arguments: "" } }
+    }
+    const current = calls[index]
+    if (typeof delta.id === "string" && delta.id) current.id = delta.id
+    if (typeof delta.type === "string" && delta.type) current.type = delta.type
+    const fn = delta.function && typeof delta.function === "object" ? delta.function : {}
+    if (typeof fn.name === "string" && fn.name) current.function.name = fn.name
+    if (typeof fn.arguments === "string") current.function.arguments += fn.arguments
+  }
+}
+
+function publicToolCalls(calls) {
+  return (calls || [])
+    .filter((call) => call && call.id && call.function?.name)
+    .map((call) => ({
+      id: call.id,
+      type: call.type || "function",
+      function: {
+        name: call.function.name,
+        arguments: call.function.arguments || "",
+      },
+    }))
+}
+
+function toolCallsFromMessage(message) {
+  if (!Array.isArray(message?.tool_calls)) return []
+  return publicToolCalls(message.tool_calls.map((call, index) => ({
+    id: call?.id || "",
+    type: call?.type || "function",
+    function: {
+      name: call?.function?.name || "",
+      arguments: typeof call?.function?.arguments === "string" ? call.function.arguments : "",
+    },
+    index,
+  })))
+}
+
 function baseChunk(meta, choices, extra = {}) {
   return {
     id: meta.id,
@@ -73,6 +115,7 @@ async function collectUpstream(upstream, cap, abortUpstream, signal, requestMode
       },
       reasoning: typeof message.reasoning_content === "string" ? message.reasoning_content : "",
       content: typeof message.content === "string" ? message.content : "",
+      toolCalls: toolCallsFromMessage(message),
       finishReason: body?.choices?.[0]?.finish_reason || "stop",
       usage: body.usage || null,
       truncated: false,
@@ -93,6 +136,7 @@ async function collectUpstream(upstream, cap, abortUpstream, signal, requestMode
   let usage = null
   let truncated = false
   let roleSeen = false
+  const toolCallState = []
   const acceptedEvents = []
 
   for await (const event of readSseEvents(upstream)) {
@@ -118,44 +162,66 @@ async function collectUpstream(upstream, cap, abortUpstream, signal, requestMode
     const delta = choice.delta || {}
     if (delta.role) roleSeen = true
 
+    mergeToolCallDelta(toolCallState, delta.tool_calls)
     const reasoningDelta = deltaReasoning(delta)
     const contentDelta = typeof delta.content === "string" ? delta.content : ""
 
     if (reasoningDelta) {
-      const taken = takeWithinCap(reasoning, content, "reasoning", reasoningDelta, cap)
-      reasoning = taken.reasoning
-      content = taken.content
-      if (taken.accepted) {
-        acceptedEvents.push({ field: "reasoning", text: taken.accepted })
-      }
-      if (taken.reached) {
-        truncated = true
-        abortUpstream()
-        break
+      if (cap == null) {
+        reasoning += reasoningDelta
+        acceptedEvents.push({ field: "reasoning", text: reasoningDelta })
+      } else {
+        const taken = takeWithinCap(reasoning, content, "reasoning", reasoningDelta, cap)
+        reasoning = taken.reasoning
+        content = taken.content
+        if (taken.accepted) {
+          acceptedEvents.push({ field: "reasoning", text: taken.accepted })
+        }
+        if (taken.reached) {
+          truncated = true
+          abortUpstream()
+          break
+        }
       }
     }
 
     if (contentDelta) {
-      const taken = takeWithinCap(reasoning, content, "content", contentDelta, cap)
-      reasoning = taken.reasoning
-      content = taken.content
-      if (taken.accepted) {
-        acceptedEvents.push({ field: "content", text: taken.accepted })
-      }
-      if (taken.reached) {
-        truncated = true
-        abortUpstream()
-        break
+      if (cap == null) {
+        content += contentDelta
+        acceptedEvents.push({ field: "content", text: contentDelta })
+      } else {
+        const taken = takeWithinCap(reasoning, content, "content", contentDelta, cap)
+        reasoning = taken.reasoning
+        content = taken.content
+        if (taken.accepted) {
+          acceptedEvents.push({ field: "content", text: taken.accepted })
+        }
+        if (taken.reached) {
+          truncated = true
+          abortUpstream()
+          break
+        }
       }
     }
   }
 
-  return { meta, reasoning, content, finishReason, usage, truncated, roleSeen, acceptedEvents, fromJson: false }
+  return {
+    meta,
+    reasoning,
+    content,
+    toolCalls: publicToolCalls(toolCallState),
+    finishReason,
+    usage,
+    truncated,
+    roleSeen,
+    acceptedEvents,
+    fromJson: false,
+  }
 }
 
 function deliveredCompletionTokens(state, cap) {
   const counted = countOutputTokens(state.reasoning, state.content)
-  if (state.truncated) return Math.min(counted, cap)
+  if (state.truncated) return Math.min(counted, cap ?? counted)
   if (state.usage && Number.isInteger(state.usage.completion_tokens)) return state.usage.completion_tokens
   return counted
 }
@@ -168,7 +234,7 @@ export async function enforceChatStream(upstream, options) {
   }
   const state = await collectUpstream(upstream, cap, abortUpstream || (() => {}), signal, requestModel)
 
-  if (state.fromJson && !state.truncated) {
+  if (state.fromJson && !state.truncated && cap != null) {
     const counted = countOutputTokens(state.reasoning, state.content)
     if (counted > cap) {
       const takenContent = takeWithinCap(state.reasoning, "", "content", state.content, cap)
@@ -178,7 +244,11 @@ export async function enforceChatStream(upstream, options) {
     }
   }
 
-  const finishReason = state.truncated ? "length" : state.finishReason || "stop"
+  const finishReason = state.truncated
+    ? "length"
+    : (state.toolCalls || []).length
+      ? "tool_calls"
+      : state.finishReason || "stop"
   const completionTokens = deliveredCompletionTokens(state, cap)
   const promptTokens = state.truncated
     ? promptTokensFrom(requestMessages, null)
@@ -186,8 +256,13 @@ export async function enforceChatStream(upstream, options) {
   const usage = usageObject(promptTokens, completionTokens)
 
   if (!clientStream) {
-    const message = { role: "assistant", content: state.content }
+    const toolCalls = state.toolCalls || []
+    const message = {
+      role: "assistant",
+      content: toolCalls.length && !state.content ? null : state.content,
+    }
     if (state.reasoning) message.reasoning_content = state.reasoning
+    if (toolCalls.length) message.tool_calls = toolCalls
     return jsonResponse({
       id: state.meta.id,
       object: "chat.completion",
@@ -211,6 +286,32 @@ export async function enforceChatStream(upstream, options) {
     }
   } else if (state.content) {
     chunks.push(encodeSse(baseChunk(state.meta, [{ index: 0, delta: { content: state.content }, finish_reason: null }])))
+  }
+  for (const [index, call] of (state.toolCalls || []).entries()) {
+    chunks.push(encodeSse(baseChunk(state.meta, [{
+      index: 0,
+      delta: {
+        tool_calls: [{
+          index,
+          id: call.id,
+          type: call.type || "function",
+          function: { name: call.function.name, arguments: "" },
+        }],
+      },
+      finish_reason: null,
+    }])))
+    if (call.function.arguments) {
+      chunks.push(encodeSse(baseChunk(state.meta, [{
+        index: 0,
+        delta: {
+          tool_calls: [{
+            index,
+            function: { arguments: call.function.arguments },
+          }],
+        },
+        finish_reason: null,
+      }])))
+    }
   }
   chunks.push(encodeSse(baseChunk(state.meta, [{ index: 0, delta: {}, finish_reason: finishReason }])))
   chunks.push(encodeSse(baseChunk(state.meta, [], { usage: state.truncated ? usage : state.usage || usage })))

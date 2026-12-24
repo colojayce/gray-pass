@@ -1,8 +1,10 @@
 # Graycap：Magpie 供应商插件
 
-这个插件按自定义 OpenAI 供应商的方式接入：需要填写上游 URL 和 API key。它让 Chat Completions 遵守 `max_tokens` 和 `max_completion_tokens`。上游如果忽略输出上限，插件会自己截断回答，并在因上限结束时返回 `finish_reason=length`。
+这个插件按自定义 OpenAI 供应商接入，并按 Gray 的 Chat Completions 要求保住输出上限和已检测到的能力。它不会给模型强加没有的功能。
 
-模型列表来自上游的 `/v1/models`，请求里的模型名会原样转给上游。
+登录后会探测每个上游模型实际能通过的 Gray 能力：`tools`、`structured_output`、`reasoning`、`vision`。只有探测通过的能力才会写到 Magpie 的模型标记上。
+
+带上限的请求仍会截断超长输出，并在因上限结束时返回 `finish_reason=length`。带 `tools` 的请求会保留 `tool_calls`、调用 id 和 `finish_reason=tool_calls`。`response_format`、`reasoning_effort` 和图片输入会原样转给上游。
 
 ## 安装
 
@@ -11,14 +13,14 @@ magpie plugin add github:colojayce/gray-pass
 magpie plugin login graycap
 ```
 
-登录时依次填写：
+登录有两种方式：
 
-1. OpenAI 兼容地址，以 `/v1` 结尾，例如 `https://example.com/v1`
-2. 这个地址对应的 API key
+1. 填写 OpenAI 兼容地址和 API key。插件会先请求 `/models`，地址或密钥不对就不会保存。
+2. 导入 JSON，例如 `{"url":"https://example.com/v1","key":"sk-..."}`。
 
-Gray 接入时使用 `graycap/<上游模型名>`。
+登录成功后，Providers 里会出现用量卡片，显示上游主机和模型数量。
 
-Docker 中的 Magpie 也可以先把本仓库克隆到容器能读到的目录，再执行 `magpie plugin add`。
+Gray 接入时使用 `graycap/<上游模型名>`。只声明该模型探测通过的能力。
 
 ## 测试
 

@@ -9,9 +9,13 @@ export function readOutputCap(body) {
   return null
 }
 
-export function buildUpstreamBody(body, { cap }) {
+export function hasTools(body) {
+  return Array.isArray(body?.tools) && body.tools.length > 0
+}
+
+export function buildUpstreamBody(body, { cap, assembleTools = false }) {
   const out = { ...body }
-  if (cap == null) return out
+  if (cap == null && !assembleTools) return out
   out.stream = true
   out.stream_options = { ...(body.stream_options || {}), include_usage: true }
   return out

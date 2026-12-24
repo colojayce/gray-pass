@@ -31,6 +31,15 @@ test("keeps the requested model and forces stream when a cap is present", () => 
   expect(out.max_tokens).toBe(16)
 })
 
+test("forces stream when tools are present and there is no cap", () => {
+  const out = buildUpstreamBody(
+    { model: "custom-model", stream: false, tools: [{ type: "function" }], messages: [] },
+    { cap: null, assembleTools: true },
+  )
+  expect(out.stream).toBe(true)
+  expect(out.stream_options).toEqual({ include_usage: true })
+})
+
 test("keeps the requested model when there is no cap", () => {
   const out = buildUpstreamBody(
     { model: "custom-model", stream: false, messages: [] },
