@@ -1,0 +1,28 @@
+{
+  "name": "magpie-graycap",
+  "version": "0.1.0",
+  "description": "Magpie provider plugin that enforces Chat Completions output caps for Gray",
+  "type": "module",
+  "main": "./index.mjs",
+  "files": ["index.mjs", "cap.mjs", "tokens.mjs", "sse.mjs", "enforce.mjs", "fetch.mjs", "README.md", "LICENSE"],
+  "keywords": ["magpie", "magpie-plugin", "opencode", "opencode-plugin", "plugin", "graycap"],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/colojayce/gray-pass.git"
+  },
+  "scripts": {
+    "test": "node --test --test-force-exit *.test.mjs"
+  },
+  "magpie": {
+    "name": "Graycap",
+    "summary": {
+      "en": "Enforce Chat Completions output caps before Gray go-live checks.",
+      "zh": "为 Gray 上线检查执行 Chat Completions 输出上限。"
+    },
+    "maxConcurrency": 4
+  },
+  "dependencies": {
+    "gpt-tokenizer": "^3.4.0"
+  }
+}
