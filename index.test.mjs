@@ -136,6 +136,86 @@ test("usage card reports the signed-in host", async () => {
     key: "test-key",
     metadata: { url: "https://example.com/v1" },
   }))
-  expect(usage.user).toBe("example.com")
+  expect(usage.user).toBe("example.com · -key")
+  expect(usage.error).toBeUndefined()
   expect(String(usage.plan).length).toBeGreaterThan(0)
+})
+
+test("two keys on the same URL get different usage names", async () => {
+  const hooks = await GraycapAuthPlugin({}, {})
+  const first = await hooks.auth.usage(async () => ({
+    type: "api",
+    key: "aaaa-key-one",
+    metadata: { url: "https://api.supergpt.dev/v1" },
+  }))
+  const second = await hooks.auth.usage(async () => ({
+    type: "api",
+    key: "bbbb-key-two",
+    metadata: { url: "https://api.supergpt.dev/v1" },
+  }))
+  expect(first.user).not.toBe(second.user)
+  expect(first.user).toBe("api.supergpt.dev · -one")
+  expect(second.user).toBe("api.supergpt.dev · -two")
+  expect(first.plan).toBe(second.plan)
+  expect(first.error).toBeUndefined()
+  expect(second.error).toBeUndefined()
+  expect(first.windows).toBeUndefined()
+  expect(second.windows).toBeUndefined()
+})
+
+test("models hook does not send chat probes to the upstream", async () => {
+  let chats = 0
+  const server = http.createServer((req, res) => {
+    if (req.method === "POST") chats += 1
+    if (req.url === "/v1/models") {
+      res.writeHead(200, { "content-type": "application/json" })
+      res.end(JSON.stringify({
+        object: "list",
+        data: [{ id: "custom-model", object: "model" }],
+      }))
+      return
+    }
+    res.writeHead(404, { "content-type": "application/json" })
+    res.end(JSON.stringify({ error: { message: "not found" } }))
+  })
+  const base = await listen(server)
+  try {
+    const hooks = await GraycapAuthPlugin({}, {})
+    await hooks.provider.models(
+      { models: {} },
+      { auth: { type: "api", key: "test-key", metadata: { url: base } } },
+    )
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    expect(chats).toBe(0)
+  } finally {
+    await close(server)
+  }
+})
+
+test("models hook lists without waiting for capability probes", { timeout: 2000 }, async () => {
+  const server = http.createServer((req, res) => {
+    if (req.url === "/v1/models") {
+      res.writeHead(200, { "content-type": "application/json" })
+      res.end(JSON.stringify({
+        object: "list",
+        data: [{ id: "custom-model", object: "model" }],
+      }))
+      return
+    }
+    // Capability probes must not hold Magpie's model list.
+  })
+  const base = await listen(server)
+  try {
+    const hooks = await GraycapAuthPlugin({}, {})
+    const started = Date.now()
+    const listed = await hooks.provider.models(
+      { models: {} },
+      { auth: { type: "api", key: "test-key", metadata: { url: base } } },
+    )
+    expect(Date.now() - started).toBeLessThan(1000)
+    expect(listed["custom-model"].id).toBe("custom-model")
+    expect(listed["custom-model"].tool_call).not.toBe(true)
+  } finally {
+    await close(server)
+  }
 })

@@ -10,6 +10,10 @@ function cacheKey(url, key, model) {
   return `${url}\n${key}\n${model}`
 }
 
+export function cachedCapabilities(url, key, model) {
+  return probeCache.get(cacheKey(url, key, model)) || null
+}
+
 export function capabilitiesFromMetadata(model) {
   const modalities = model?.modalities?.input || model?.capabilities?.input || []
   const inputs = Array.isArray(modalities) ? modalities : Object.keys(modalities).filter((key) => modalities[key])

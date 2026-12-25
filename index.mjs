@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { createGraycapFetch } from "./fetch.mjs"
-import { magpieModelFromCapabilities, probeModelCapabilities } from "./probe.mjs"
+import { capabilitiesFromMetadata, magpieModelFromCapabilities } from "./probe.mjs"
 
 const PROVIDER = "graycap"
 
@@ -20,6 +20,12 @@ function hostOf(url) {
 function accountIdOf(url, key) {
   const hint = createHash("sha256").update(key).digest("hex").slice(0, 8)
   return `${hostOf(url)} · ${hint}`
+}
+
+function accountLabel(url, key) {
+  const tail = String(key || "").slice(-4)
+  const host = url ? hostOf(url) : "API key"
+  return tail ? `${host} · ${tail}` : host
 }
 
 function resolveAccount(auth, options = {}) {
@@ -157,15 +163,10 @@ export const GraycapAuthPlugin = async (_input, options = {}) => {
       async usage(getAuth) {
         const auth = await getAuth()
         const { url, key } = resolveAccount(auth, options)
-        if (!url || !key) return { error: "Sign in with an upstream URL and key" }
-        const models = Array.isArray(auth?.metadata?.models) ? auth.metadata.models : []
+        if (!key) return { error: "Sign in with an upstream URL and key" }
         return {
           plan: "OpenAI compatible",
-          user: hostOf(url),
-          windows: [{
-            name: "models",
-            display: models.length ? `${models.length} models` : "models listed after sign-in",
-          }],
+          user: accountLabel(url, key),
         }
       },
     },
@@ -179,8 +180,7 @@ export const GraycapAuthPlugin = async (_input, options = {}) => {
           if (!listed) return provider.models
           const out = {}
           for (const model of listed) {
-            const caps = await probeModelCapabilities({ url, key, model: model.id })
-            out[model.id] = magpieModelFromCapabilities(model, caps)
+            out[model.id] = magpieModelFromCapabilities(model, capabilitiesFromMetadata(model))
           }
           return out
         } catch {
@@ -196,4 +196,5 @@ export const _internal = {
   resolveAccount,
   parseImport,
   accountIdOf,
+  accountLabel,
 }

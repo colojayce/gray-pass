@@ -1,6 +1,6 @@
 {
   "name": "magpie-graycap",
-  "version": "0.1.4",
+  "version": "0.1.6",
   "description": "Magpie provider plugin that enforces Chat Completions output caps for Gray",
   "type": "module",
   "main": "./index.mjs",
