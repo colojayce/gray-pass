@@ -15,7 +15,7 @@ magpie plugin login graycap
 
 登录有两种方式：
 
-1. 填写 OpenAI 兼容地址和 API key。插件会先请求 `/models`，地址或密钥不对就不会保存。
+1. 填写 OpenAI 兼容地址和 API key。每个密钥是一个独立账号，同一地址可以加多把密钥。插件会先请求 `/models`，地址或密钥不对就不会保存。
 2. 导入 JSON，例如 `{"url":"https://example.com/v1","key":"sk-..."}`。
 
 登录成功后，Providers 里会出现用量卡片，显示上游主机和模型数量。

@@ -34,6 +34,48 @@ test("login asks for an OpenAI compatible URL and an API key", async () => {
   const method = hooks.auth.methods[0]
   expect(method.type).toBe("api")
   expect(method.prompts[0].key).toBe("url")
+  expect(method.prompts.some((prompt) => prompt.key === "key" && prompt.type === "password")).toBe(true)
+})
+
+test("Magpie API sign-in passes only prompt answers, not the typed key field", async () => {
+  const hooks = await GraycapAuthPlugin({}, {})
+  const result = await hooks.auth.methods[0].authorize(
+    { url: "https://example.com/v1" },
+    { signal: undefined },
+  )
+  expect(result.type).toBe("success")
+  expect(result.key).toBeUndefined()
+  expect(result.metadata.url).toBe("https://example.com/v1")
+})
+
+test("two keys for the same URL stay separate accounts", async () => {
+  const server = http.createServer((req, res) => {
+    if (req.url === "/v1/models") {
+      res.writeHead(200, { "content-type": "application/json" })
+      res.end(JSON.stringify({ object: "list", data: [{ id: "custom-model" }] }))
+      return
+    }
+    res.writeHead(404).end()
+  })
+  const base = await listen(server)
+  try {
+    const hooks = await GraycapAuthPlugin({}, {})
+    const first = await hooks.auth.methods[0].authorize(
+      { url: base, key: "key-one" },
+      { signal: undefined },
+    )
+    const second = await hooks.auth.methods[0].authorize(
+      { url: base, key: "key-two" },
+      { signal: undefined },
+    )
+    expect(first.type).toBe("success")
+    expect(second.type).toBe("success")
+    expect(first.key).toBe("key-one")
+    expect(second.key).toBe("key-two")
+    expect(first.accountId).not.toBe(second.accountId)
+  } finally {
+    await close(server)
+  }
 })
 
 test("login also offers a JSON import method", async () => {

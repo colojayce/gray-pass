@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { createGraycapFetch } from "./fetch.mjs"
 import { magpieModelFromCapabilities, probeModelCapabilities } from "./probe.mjs"
 
@@ -16,21 +17,35 @@ function hostOf(url) {
   }
 }
 
+function accountIdOf(url, key) {
+  const hint = createHash("sha256").update(key).digest("hex").slice(0, 8)
+  return `${hostOf(url)} · ${hint}`
+}
+
 function resolveAccount(auth, options = {}) {
   const url = normalizeUrl(auth?.metadata?.url || options.url || options.upstreamBase)
   const key = auth?.key || auth?.access || options.key || options.upstreamKey || ""
   return { url, key }
 }
 
+function answersOf(input, inputs) {
+  if (input && typeof input === "object" && !Array.isArray(input) && ("url" in input || "key" in input || "apiKey" in input)) {
+    return input
+  }
+  if (inputs && typeof inputs === "object" && !Array.isArray(inputs) && ("url" in inputs || "key" in inputs || "apiKey" in inputs)) {
+    return inputs
+  }
+  if (input && typeof input === "object" && !Array.isArray(input)) return input
+  if (inputs && typeof inputs === "object" && !Array.isArray(inputs)) return inputs
+  return {}
+}
+
 function readSignIn(input, inputs, options = {}) {
-  const obj = input && typeof input === "object" && !Array.isArray(input)
-    ? input
-    : inputs && typeof inputs === "object"
-      ? inputs
-      : {}
+  const obj = answersOf(input, inputs)
+  const asked = typeof input === "string" || Object.hasOwn(obj, "key") || Object.hasOwn(obj, "apiKey")
   const key = String((typeof input === "string" && input) || obj.key || obj.apiKey || options.key || "").trim()
   const url = normalizeUrl(obj.url || options.url || options.upstreamBase)
-  return { url, key }
+  return { url, key, asked }
 }
 
 async function listUpstreamModels(url, key) {
@@ -44,16 +59,21 @@ async function listUpstreamModels(url, key) {
 }
 
 async function authorizeAccount(input, inputs, options = {}) {
-  const { url, key } = readSignIn(input, inputs, options)
+  const { url, key, asked } = readSignIn(input, inputs, options)
   if (!/^https?:\/\//.test(url)) return { type: "failed", error: "URL must start with http:// or https://" }
-  if (!key) return { type: "failed", error: "API key required" }
+  // Magpie's native API-key field is saved by the host. authorize only
+  // receives prompt answers, so a missing key here is not an empty field.
+  if (!key) {
+    if (asked) return { type: "failed", error: "API key required" }
+    return { type: "success", metadata: { url } }
+  }
   try {
     const models = await listUpstreamModels(url, key)
     if (!models) return { type: "failed", error: "The upstream refused this URL or key" }
     return {
       type: "success",
       key,
-      accountId: hostOf(url),
+      accountId: accountIdOf(url, key),
       metadata: { url, models: models.map((model) => model.id) },
     }
   } catch (error) {
@@ -94,6 +114,13 @@ export const GraycapAuthPlugin = async (_input, options = {}) => {
           messages: { zh: "OpenAI 兼容地址" },
           placeholder: "https://example.com/v1",
           validate: (value) => (/^https?:\/\//.test(String(value || "").trim()) ? undefined : "URL must start with http:// or https://"),
+        }, {
+          type: "password",
+          key: "key",
+          message: "API key",
+          messages: { zh: "API 密钥" },
+          placeholder: "sk-…",
+          validate: (value) => (String(value || "").trim() ? undefined : "API key required"),
         }],
         authorize: (input, inputs) => authorizeAccount(input, inputs, options),
       }, {
@@ -168,4 +195,5 @@ export const _internal = {
   normalizeUrl,
   resolveAccount,
   parseImport,
+  accountIdOf,
 }
