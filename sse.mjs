@@ -6,7 +6,8 @@ export async function* readSseEvents(response) {
     while (true) {
       const { done, value } = await reader.read()
       if (done) break
-      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n")
+      // A line end can be split between two reads, so the join is looked at as well.
+      buffer = (buffer + decoder.decode(value, { stream: true })).replace(/\r\n/g, "\n")
       let splitAt
       while ((splitAt = buffer.indexOf("\n\n")) !== -1) {
         const raw = buffer.slice(0, splitAt)

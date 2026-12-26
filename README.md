@@ -6,6 +6,8 @@
 
 带上限的请求仍会截断超长输出，并在因上限结束时返回 `finish_reason=length`。带 `tools` 的请求会保留 `tool_calls`、调用 id 和 `finish_reason=tool_calls`。`response_format`、`reasoning_effort` 和图片输入会原样转给上游。
 
+上游在 200 的回答里报错或中途断开时，插件返回对应的错误状态码，不会当成正常结束。插件自己不重试。
+
 ## 安装
 
 ```bash

@@ -84,9 +84,9 @@ function baseChunk(meta, choices, extra = {}) {
   }
 }
 
-function jsonResponse(body) {
+function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), {
-    status: 200,
+    status,
     headers: { "content-type": "application/json" },
   })
 }
@@ -94,6 +94,25 @@ function jsonResponse(body) {
 function streamResponse(chunks) {
   const headers = stripHopHeaders({ "content-type": "text/event-stream" })
   return new Response(chunks.join(""), { status: 200, headers })
+}
+
+/** The upstream failed after it had answered 200. */
+class UpstreamError extends Error {
+  constructor(raw) {
+    const error = raw && typeof raw === "object" ? raw : { message: String(raw) }
+    super(String(error.message || "The upstream reported an error"))
+    const given = [error.status, error.code].map(Number).find((code) => Number.isInteger(code) && code >= 400 && code <= 599)
+    this.status = given || (/rate.?limit/i.test(`${error.code || ""} ${error.type || ""}`) ? 429 : 502)
+    this.error = { ...error, message: this.message }
+  }
+}
+
+function cutOff() {
+  return new UpstreamError({
+    message: "The upstream ended its answer before it was complete",
+    type: "server_error",
+    code: "upstream_unavailable",
+  })
 }
 
 function abortError() {
@@ -106,6 +125,7 @@ async function collectUpstream(upstream, cap, abortUpstream, signal, requestMode
   const contentType = upstream.headers.get("content-type") || ""
   if (contentType.includes("application/json")) {
     const body = await upstream.json()
+    if (body?.error) throw new UpstreamError(body.error)
     const message = body?.choices?.[0]?.message || {}
     return {
       meta: {
@@ -132,7 +152,8 @@ async function collectUpstream(upstream, cap, abortUpstream, signal, requestMode
   }
   let reasoning = ""
   let content = ""
-  let finishReason = "stop"
+  let finishReason = null
+  let done = false
   let usage = null
   let truncated = false
   let roleSeen = false
@@ -144,13 +165,18 @@ async function collectUpstream(upstream, cap, abortUpstream, signal, requestMode
       abortUpstream()
       throw abortError()
     }
-    if (event === "[DONE]") break
+    if (event === "[DONE]") {
+      done = true
+      break
+    }
     let payload
     try {
       payload = JSON.parse(event)
     } catch {
       continue
     }
+    if (payload?.error) throw new UpstreamError(payload.error)
+    if (!payload || typeof payload !== "object") continue
     if (payload.id) meta.id = payload.id
     if (payload.created) meta.created = payload.created
     if (payload.model) meta.model = payload.model
@@ -205,12 +231,15 @@ async function collectUpstream(upstream, cap, abortUpstream, signal, requestMode
     }
   }
 
+  // Neither a finish reason nor [DONE]: what came is only a part of the answer.
+  if (!truncated && !done && !finishReason) throw signal?.aborted ? abortError() : cutOff()
+
   return {
     meta,
     reasoning,
     content,
     toolCalls: publicToolCalls(toolCallState),
-    finishReason,
+    finishReason: finishReason || "stop",
     usage,
     truncated,
     roleSeen,
@@ -232,7 +261,14 @@ export async function enforceChatStream(upstream, options) {
     abortUpstream?.()
     throw abortError()
   }
-  const state = await collectUpstream(upstream, cap, abortUpstream || (() => {}), signal, requestModel)
+  let state
+  try {
+    state = await collectUpstream(upstream, cap, abortUpstream || (() => {}), signal, requestModel)
+  } catch (error) {
+    if (!(error instanceof UpstreamError)) throw error
+    // Nothing has been sent to the client yet, so it can still get a status that says so.
+    return jsonResponse({ error: error.error }, error.status)
+  }
 
   if (state.fromJson && !state.truncated && cap != null) {
     const counted = countOutputTokens(state.reasoning, state.content)

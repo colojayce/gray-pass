@@ -259,3 +259,52 @@ test("keeps stop when upstream finishes under the cap", async () => {
   expect(body.choices[0].message.content).toBe("hey")
   expect(aborted).toBe(false)
 })
+
+function rawResponse(parts) {
+  return new Response(new ReadableStream({
+    start(controller) {
+      for (const part of parts) controller.enqueue(part)
+      controller.close()
+    },
+  }), { status: 200, headers: { "content-type": "text/event-stream" } })
+}
+
+test("no text is lost wherever the network splits a CRLF stream", async () => {
+  const bytes = new TextEncoder().encode([
+    deltaChunk("{\"order_number\""),
+    deltaChunk(":\"十二\"}"),
+    { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
+    "[DONE]",
+  ].map((chunk) => `data: ${typeof chunk === "string" ? chunk : JSON.stringify(chunk)}\r\n\r\n`).join(""))
+  for (let at = 1; at < bytes.length; at += 1) {
+    const res = await enforceChatStream(rawResponse([bytes.slice(0, at), bytes.slice(at)]), { cap: 4096, clientStream: false, requestMessages: [] })
+    expect((await res.json()).choices[0].message.content).toBe("{\"order_number\":\"十二\"}")
+  }
+})
+
+test("an upstream error inside a 200 answer keeps its status and message", async () => {
+  const cases = [
+    [{ message: "no such schema", code: 400 }, 400],
+    [{ message: "slow down", type: "rate_limit_error" }, 429],
+    [{ message: "oops" }, 502],
+  ]
+  for (const [error, status] of cases) {
+    for (const clientStream of [false, true]) {
+      const asJson = new Response(JSON.stringify({ error }), { status: 200, headers: { "content-type": "application/json" } })
+      for (const upstream of [sseResponse([deltaChunk("part"), { error }]), asJson]) {
+        const res = await enforceChatStream(upstream, { cap: 4096, clientStream, requestMessages: [] })
+        expect(res.status).toBe(status)
+        expect((await res.json()).error.message).toBe(error.message)
+      }
+    }
+  }
+})
+
+test("an answer that breaks off is an error, one without only [DONE] is not", async () => {
+  const broken = await enforceChatStream(sseResponse([deltaChunk("{\"order_num")]), { cap: 4096, clientStream: false, requestMessages: [] })
+  expect(broken.status).toBe(502)
+  expect((await broken.json()).error.code).toBe("upstream_unavailable")
+  const ended = await enforceChatStream(sseResponse(shortStopChunks().slice(0, -1)), { cap: 4096, clientStream: false, requestMessages: [] })
+  expect(ended.status).toBe(200)
+  expect((await ended.json()).choices[0].message.content).toBe("hey")
+})
