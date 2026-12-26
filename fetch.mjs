@@ -1,5 +1,6 @@
 import { buildUpstreamBody, hasTools, readOutputCap } from "./cap.mjs"
 import { enforceChatStream } from "./enforce.mjs"
+import { schemaOf, withSchemaPrompt, wantsJson } from "./structured.mjs"
 
 async function parseBody(body) {
   if (body == null) return {}
@@ -27,7 +28,8 @@ export function createGraycapFetch({
     const cap = readOutputCap(body)
     const assembleTools = hasTools(body)
     const clientStream = body.stream === true
-    const upstreamBody = buildUpstreamBody(body, { cap, assembleTools })
+    const json = wantsJson(body)
+    const upstreamBody = withSchemaPrompt(buildUpstreamBody(body, { cap, assembleTools, json }))
     const controller = new AbortController()
     const abortUpstream = () => {
       if (!controller.signal.aborted) controller.abort()
@@ -53,11 +55,12 @@ export function createGraycapFetch({
       throw error
     }
 
-    if (!upstream.ok || (cap == null && !assembleTools)) return upstream
+    if (!upstream.ok || (cap == null && !assembleTools && !json)) return upstream
     try {
       return await enforceChatStream(upstream, {
         cap,
         clientStream,
+        json: json ? { schema: schemaOf(body) } : null,
         requestMessages: body.messages,
         requestModel: body.model,
         signal: init.signal,

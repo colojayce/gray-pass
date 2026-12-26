@@ -1,5 +1,6 @@
 import { countOutputTokens, countTokens, takeWithinCap } from "./tokens.mjs"
 import { encodeSse, readSseEvents, stripHopHeaders } from "./sse.mjs"
+import { pickJson } from "./structured.mjs"
 
 function messageText(messages) {
   if (!Array.isArray(messages)) return ""
@@ -256,7 +257,7 @@ function deliveredCompletionTokens(state, cap) {
 }
 
 export async function enforceChatStream(upstream, options) {
-  const { cap, clientStream, requestMessages, requestModel, abortUpstream, signal } = options
+  const { cap, clientStream, requestMessages, requestModel, abortUpstream, signal, json = null } = options
   if (signal?.aborted) {
     abortUpstream?.()
     throw abortError()
@@ -277,6 +278,18 @@ export async function enforceChatStream(upstream, options) {
       state.content = takenContent.content
       state.truncated = true
       abortUpstream?.()
+    }
+  }
+
+  // `json` is set when the request asked for JSON, with its schema or null. A tool call or a cut answer is left alone.
+  if (json && !state.truncated && !state.toolCalls.length && state.finishReason !== "length") {
+    const picked = pickJson(state.content, json.schema)
+    if (picked !== state.content) {
+      state.content = picked
+      state.acceptedEvents = [
+        ...(state.acceptedEvents || []).filter((event) => event.field === "reasoning"),
+        { field: "content", text: picked },
+      ]
     }
   }
 
